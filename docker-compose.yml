@@ -1,0 +1,188 @@
+services:
+  catalog.api:
+    image: ${DOCKER_REGISTRY-}catalogapi
+    build:
+      context: .
+      dockerfile: Services/Catalog/Catalog.API/Dockerfile
+    ports:
+     - "8002:8080" 
+    depends_on:
+     - CatalogDb
+     - elasticsearch 
+    environment:
+     - DatabaseSetting__ConnectionString=mongodb://CatalogDb:27017
+     - DatabaseSetting__DatabaseName=CatalogDb
+     - DatabaseSetting__ProductsCollection=Products
+     - DatabaseSetting__BrandsCollection=Brands
+     - DatabaseSetting__TypesCollection=Types
+     - ElasticConfiguration__Uri=http://elasticsearch:9200 
+
+  CatalogDb:
+     image: mongo
+     container_name: CatalogDb
+     ports:
+     - "27017:27017"
+     volumes:
+     - Catalogdata:/data/db
+  basketdb:
+   image: redis:alpine
+   container_name: basketdb
+   restart: always
+   ports:
+   - "6379:6379" 
+  discountdb:
+     image: postgres
+     container_name: discountdb
+     environment:
+      - POSTGRES_USER=admin
+      - POSTGRES_PASSWORD=Password@1
+      - POSTGRES_DB=DiscountDb
+     restart: always
+     ports:
+      - "5432:5432"
+     volumes: 
+      - postgres_data:/var/lib/postgresql
+     healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin -d DiscountDb"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+  pgadmin:
+    image: dpage/pgadmin4
+    container_name: pgadmin
+    environment:
+        - PGADMIN_DEFAULT_EMAIL=admin@ecommerce.com 
+        - PGADMIN_DEFAULT_PASSWORD=Password@1
+    restart: always
+    ports:
+    - "5050:80"
+    volumes:
+    - pgadmin_data:/root/.pgadmin 
+
+  orderdb:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: orderdb
+    environment:
+       ACCEPT_EULA: "Y"
+       SA_PASSWORD: "P@ssw0rd123"
+    restart: always
+    ports:
+     - "1433:1433" 
+    volumes:
+     - orderdb_data:/var/opt/mssql 
+    healthcheck:
+        test: ["CMD-SHELL","/opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P 'P@ssw0rd123' -Q 'select 1'"]
+        interval: 10s
+        timeout: 10s
+        retries: 5
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: rabbitmq
+    restart: always
+    ports:
+     - "5672:5672"
+     - "15672:15672" 
+  basket.api:
+    image: ${DOCKER_REGISTRY-}basketapi
+    build:
+      context: .
+      dockerfile: Services/Basket/Basket.API/Dockerfile
+    ports:
+     - "8001:8000" 
+    depends_on:
+     - basketdb
+     - rabbitmq 
+    environment:
+     - ASPNETCORE_ENVIRONMENT=Development
+     - CacheSettings__ConnectionString=basketdb:6379
+     - GrpcSettings__DicountUrl=http://discount.api:8080
+     - EventBusSettings__HostAddress=amqp://guest:guest@rabbitmq:5672 
+     - ElasticConfiguration__Uri=http://elasticsearch:9200 
+  portainer:
+    image: portainer/portainer-ce
+    container_name: portainer
+    restart: always
+    ports:
+     - 8000:8000 
+     - 9000:9000
+    volumes:
+     - portainer_data:/data 
+  discount.api:
+    image: ${DOCKER_REGISTRY-}discountapi
+    build:
+      context: .
+      dockerfile: Services/Discount/Discount.API/Dockerfile
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - "DatabaseSettings__ConnectionString=Server=discountdb;Port=5432;Database=DiscountDb;User Id=admin;Password=Password@1;" 
+      - ElasticConfiguration__Uri=http://elasticsearch:9200 
+    depends_on:
+       discountdb:
+         condition: service_healthy
+    ports:
+      - "8003:8080" 
+
+  ordering.api:
+    image: ${DOCKER_REGISTRY-}orderingapi
+    build:
+      context: .
+      dockerfile: Services/Ordering/Ordering.API/Dockerfile
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - "ConnectionStrings__OrderingConnection=Server= orderdb; Database= OrderDB;User Id=sa; Password=P@ssw0rd123;Trust Server Certificate=True" 
+      - EventBusSettings__HostAddress=amqp://guest:guest@rabbitmq:5672 
+      - ElasticConfiguration__Uri=http://elasticsearch:9200 
+    depends_on:
+      - orderdb
+      - rabbitmq 
+    ports:
+      - "8005:8080" 
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.14.3
+    container_name: elasticsearch
+    environment:
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+    ports:
+      - "9200:9200"
+    volumes:
+      - elasticsearch_data:/usr/share/elasticsearch/data
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.14.3
+    container_name: kibana
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+    depends_on:
+      - elasticsearch
+    ports:
+      - "5601:5601"  
+
+  ocelot.apigateway:
+    image: ocelotapigateway
+    build:
+      context: .
+      dockerfile: APIGateway/Ocelot.APIGateway/Dockerfile
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+    depends_on:
+      - catalog.api
+      - basket.api
+      - discount.api
+      - ordering.api
+    ports:
+     - "8010:8080"
+
+
+volumes:
+    Catalogdata:  
+    portainer_data:
+    postgres_data:
+    pgadmin_data:
+    orderdb_data:
+    elasticsearch_data:
+  
+
+
+
+
